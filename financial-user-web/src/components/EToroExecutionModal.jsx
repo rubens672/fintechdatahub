@@ -101,13 +101,17 @@ export function EToroExecutionModal({ isOpen, runId, onClose, onExecutionComplet
   const allAlreadyPlaced = (preflightData?.orders_plan || []).length > 0 &&
     (preflightData?.orders_plan || []).every((p) => p.already_placed);
 
+  const isRunExpired = Boolean(preflightData?.is_expired ?? preflightData?.isExpired);
+  const ttlHours = preflightData?.ttl_hours ?? preflightData?.ttlHours ?? 4;
+  const ageMinutes = preflightData?.age_minutes ?? preflightData?.ageMinutes ?? 0;
+
   const marketRegime = preflightData?.market_regime || 'RISK_ON';
   const effectiveStrategy = strategy === 'adaptive'
     ? (marketRegime === 'RISK_ON' ? 'single_runner' : 'single_tp_t1')
     : strategy;
 
   const handleExecuteOrders = async () => {
-    if (activeCandidates.length === 0) return;
+    if (activeCandidates.length === 0 || isRunExpired) return;
     setIsExecuting(true);
     setError(null);
 
@@ -205,6 +209,38 @@ export function EToroExecutionModal({ isOpen, runId, onClose, onExecutionComplet
                   <div style={{ flex: 1 }}>
                     <strong style={{ fontSize: '13px' }}>Errore durante l'invio ordini:</strong>
                     <div style={{ fontSize: '12px', color: '#fca5a5', marginTop: '2px' }}>{error}</div>
+                  </div>
+                </div>
+              )}
+
+              {isRunExpired && (
+                <div style={{
+                  padding: '16px 20px',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '14px',
+                  boxShadow: '0 4px 20px rgba(0, 0, 0, 0.25)'
+                }}>
+                  <AlertTriangle size={24} style={{ color: 'var(--amber-gold)', flexShrink: 0, marginTop: '2px' }} />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <h4 style={{ fontWeight: 800, fontSize: '15px', color: 'var(--amber-gold)', margin: 0, letterSpacing: '-0.01em' }}>
+                        RUN ARCHIVIATA / SCADUTA (TTL: {ttlHours} ORE)
+                      </h4>
+                      <span style={{ fontSize: '11px', background: 'rgba(245, 158, 11, 0.25)', color: 'var(--amber-gold)', padding: '2px 8px', borderRadius: 'var(--radius-full)', fontWeight: 700, fontFamily: 'JetBrains Mono' }}>
+                        {ageMinutes ? `${Math.floor(ageMinutes / 60)}h ${ageMinutes % 60}m fa` : 'Sessione Precedente'}
+                      </span>
+                    </div>
+                    <p style={{ fontSize: '13px', margin: '6px 0 0 0', color: 'var(--text-main)', lineHeight: 1.5 }}>
+                      Questa run è stata generata oltre {ttlHours} ore fa. Nel trading quantitativo, i supporti d'ingresso S1, la volatilità ATR e i prezzi correnti hanno validità intraday e <strong>non sono più allineati al mercato attuale</strong>.
+                    </p>
+                    <div style={{ marginTop: '8px', fontSize: '12px', fontWeight: 600, color: 'var(--cyan-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span>🛡️ L'invio degli ordini a eToro è stato inibito per tutela del capitale. Avvia una nuova run del workflow quantitativo dal Cockpit per generare livelli allineati al book odierno.</span>
+                    </div>
                   </div>
                 </div>
               )}
@@ -658,22 +694,22 @@ export function EToroExecutionModal({ isOpen, runId, onClose, onExecutionComplet
               <button
                 type="button"
                 onClick={handleExecuteOrders}
-                disabled={isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient}
+                disabled={isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient || isRunExpired}
                 style={{
                   padding: '10px 22px',
                   borderRadius: 'var(--radius-md)',
-                  background: (isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient)
+                  background: (isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient || isRunExpired)
                     ? 'rgba(255, 255, 255, 0.1)'
                     : 'linear-gradient(135deg, #06b6d4 0%, #10b981 100%)',
                   border: 'none',
-                  color: (isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient) ? 'var(--text-dim)' : '#000000',
+                  color: (isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient || isRunExpired) ? 'var(--text-dim)' : '#000000',
                   fontSize: '13px',
                   fontWeight: 800,
-                  cursor: (isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient) ? 'not-allowed' : 'pointer',
+                  cursor: (isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient || isRunExpired) ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '8px',
-                  boxShadow: (isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient) ? 'none' : '0 4px 20px rgba(6, 182, 212, 0.4)',
+                  boxShadow: (isExecuting || loadingPreflight || activeCandidates.length === 0 || !isCashSufficient || isRunExpired) ? 'none' : '0 4px 20px rgba(6, 182, 212, 0.4)',
                   transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
                 }}
               >
@@ -682,6 +718,8 @@ export function EToroExecutionModal({ isOpen, runId, onClose, onExecutionComplet
                     <Loader2 size={16} className="animate-spin" />
                     <span>Invio Ordini a eToro...</span>
                   </>
+                ) : isRunExpired ? (
+                  <span>Run Archiviata (TTL {ttlHours}h Scaduto) — Avvia Nuova Run</span>
                 ) : !isCashSufficient ? (
                   <span>Saldo Insufficiente per l'invio</span>
                 ) : activeCandidates.length === 0 ? (

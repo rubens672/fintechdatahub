@@ -256,23 +256,30 @@ antigravity-challenge-lab/
    - **Step 3 (Timing Tecnico & Volatilità)**: Calcolo analitico di Wilder ATR a 14 periodi (`atr_14`), bande di Bollinger, supporti/resistenze S1/R1 e filtro `FAVORABLE_NEAR_SUPPORT` (ammesso solo entro il 2.5% da S1 o su pullback controllato verso EMA20, impedendo l'acquisto di minimi in caduta libera).
    - **Step 4 (Valutazione Relativa)**: Confronto multipli settoriali (P/E, EV/EBITDA, Forward P/E) rispetto ai peer e matrice di correlazione di Pearson a 90 giorni.
 4. **Step 5 - Sintesi di Portafoglio & Equal-Dollar Risk Parity (Fan-In)**:
-   - **Stop Loss Dinamico ATR**: Posizionato a `P_stop = P_entry - (2.2 × ATR_14)` con floor/ceiling di prudenza tra 3.5% e 9.0%, eliminando i falsi stop-out da rumore di mercato.
+   - **Stop Loss Dinamico ATR con Hard Cap al -8.0% (Regola di Minervini)**:
+     $$P_{\text{stop}} = \max\Big(P_{\text{entry}} - \max(2.5 \times \text{ATR}_{14},\, P_{\text{entry}} \times \text{noise\_floor\_pct}),\, P_{\text{entry}} \times 0.92\Big)$$
+     Noise floor asimmetrico (5.5% per Mega-Cap, 6.5% per Mid/Large-Cap o alta volatilità), ceiling prudenziale al 9.0% e **Hard Cap assoluto a un massimo di -8.0% dal prezzo effettivo di carico**, bloccando matematicamente qualsiasi perdita eccedente e proteggendo il capitale da drawdown anomali.
    - **Take Profit Asimmetrici R**: Target 1 a `P_entry + 1.5R` (scale-out 50% e trigger Break-Even Guardian) e Target 2 a `P_entry + 3.0R` (Alpha Runner sul restante 50%).
    - **Equal-Dollar Risk Parity Sizing**: Quote dimensionate con `N_shares = max(1, Floor((Capitale × 0.01 × M_risk) / R))`. Ogni posizione rischia esattamente l'1.0% del conto ($1.000 su $100.000). Asset più volatili ricevono meno quote, asset stabili ricevono più quote.
-   - **Preservazione Liquidità Libera**: Rimosso il vecchio vincolo che riscalava arbitrariamente le quote a somma 100%, mantenendo la liquidità residua non investita per abbattere il drawdown complessivo.
-   - Esposizione settoriale massima limitata al **30% del portafoglio** e cap di singola posizione al 25%.
-5. **Step 6 - Backtest di Verifica**:
+   - **Full Capital Deployment & Tetto Settoriale Max 30.0%**:
+     - *Step A2*: Enforcement automatico che ridimensiona proporzionalmente le quote qualora l'esposizione su un singolo macro-settore superi il 30.0% del capitale.
+     - *Step B*: Allocazione greedy della liquidità residua sui titoli con score più elevato, con doppio vincolo invalicabile: massimo 25.0% su singolo titolo e massimo 30.0% su macro-settore.
+   - **Propagazione Autoritativa dei Metadati Esecutivi**: Genera e propaga a valle `trend_profile` (`SUPER_TREND` vs `NO_SUPER_TREND`), `order_type` (`mkt` vs `mit`), `entry_zone`, `stop_loss`, `target_price_2`, `suggested_shares` e `suggested_notional_usd`. Per i titoli `mkt`, l'entry zone è coincidente con il prezzo corrente (`entry_zone == current_price`) senza alcuna alterazione o sconto fittizio.
+5. **Step 6 - Backtest di Verifica & Persistenza Autoritativa**:
    - Verifica su serie storiche reali a 252 barre con slippage modellato tra 5 e 15 bps per convalidare l'aspettativa matematica positiva (Win Rate e Expected Value).
+   - Persistenza autoritativa su Firestore (`runs/{run_id}.results` e `summary.top_picks`) preservando fedelmente `order_type`, `trend_profile`, `super_trend_score`, `super_trend_reasons`, `target_price_2`, quote e nozionale.
 
 ---
 
-## 6. Quant Audit Lab & Trade Post-Mortem Explorer
+## 6. Quant Audit Lab & Fusi Orari di Riferimento del Sistema
 
 - **Valutazione Post-Mortem su Firestore**: `QuantAuditEngine` analizza tutte le esecuzioni storiche (`runs/{run_id}`) verificando l'hit di Stop-Loss S1 vs Take-Profit T1 (+8.5%) / T2 (+18.2%).
 - **Shadow Audit**: Verifica delle performance dei titoli esclusi allo Step 1 per misurare il tasso di falsi negativi e il missed profit.
 - **Node Attribution**: Attribuzione del valore aggiunto (Alpha Attribution) per ciascun nodo analitico (Macro, Fondamentali, Tecnico, Valutazione).
 - **Tuning Recommendations & Pesi Dinamici**: Raccomandazioni guidate da metriche e interfaccia per modificare i pesi dei nodi con persistenza in `quant_audit_config`.
-- **Fuso Orario Italiano (`Europe/Rome`)**: Tutti i `run_id`, i timestamp Firestore, le etichette orarie e la colonna Data del Ledger sono unificati sull'orario locale italiano (CET/CEST).
+- **Fuso Orario di Riferimento Operativo (Wall Street / New York `America/New_York`)**:
+  - **TUTTI gli orari operativi interni dell'algoritmo, i controlli di borsa, il calcolo dei trading days e le schedulazioni K8s hanno come fuso orario di riferimento New York (ET)**.
+  - Gli orari italiani (`Europe/Rome`) visualizzati sul Cockpit o nel Ledger hanno **esclusivamente scopo di controllo visivo per l'operatore umano** e non incidono in alcun modo sul funzionamento dei motori quantitativi, garantendo che non vi siano sfasamenti di borsa.
 
 ---
 
@@ -298,7 +305,19 @@ antigravity-challenge-lab/
     - Al tocco di Target 1 (1.5R) o gain ≥ +6%, il Break-Even Guardian sposta comunque lo Stop Loss a Break-Even (+0.1% netto) per azzerare il rischio di perdita mentre il trade viaggia verso T2.
   - **Prudenza in regime `RISK_OFF` (Tensione Macro / VIX Alto)**:
     - Entrambe le categorie (`SUPER_TREND` e `NO_SUPER_TREND`) adottano un **Take Profit prudenziale su Target 2 (3.0R)** per monetizzare e non esporre il capitale a violenti drawdown macroeconomici.
-- **Ordini Limite MIT**: Esecuzione automatica al tocco della `entry_zone` (supporto S1) calcolata dal DAG quantitativo.
+- **Ordini Market (MKT) vs Ordini Limite (MIT)**:
+  - Per candidati `SUPER_TREND` o con setup `MOMENTUM_BREAKOUT` / `EXTENDED_MOMENTUM`, emette un ordine a mercato (`mkt`) al prezzo corrente (`triggerRate = 0.0`), garantendo esecuzione immediata senza slittamenti.
+  - Per setup su supporto volumetrico S1, emette un ordine limite `mit` attivato al prezzo d'ingresso `entry_zone`.
+- **Sanity Check Automatico MIT -> MKT (`OrderBuilderService`)**:
+  - Se un ordine è configurato come `mit` ma la distanza tra il prezzo corrente e l'entry zone supera $0.75 \times \text{ATR}_{14}$ (oppure supera il 2.5% del prezzo), significa che il livello S1 è irrealistico da raggiungere nella normale contrattazione (es. titoli con rally estesi).
+  - In tal caso, il builder converte automaticamente e preventivamente l'ordine in `mkt` al prezzo corrente, evitando ordini pendenti appesi e azzerando l'adverse selection.
+- **Hard Cap Stop Loss al -8.0% Massimo dal Carico (Regola di Minervini)**:
+  - Sia in fase di sottomissione ordini (`OrderBuilderService`), sia durante la finestra di scudo (`OpeningShieldService`), sia nei cicli di trailing (`BreakEvenGuardianService` e `alpha-harvest-agent`), lo Stop Loss è blindato a un **massimo assoluto di -8.0% dal prezzo d'ingresso effettivo** (`entryZone * 0.92`), impedendo matematicamente perdite a doppia cifra.
+- **Risoluzione Robusta dei Candidati (Fallback Gerarchico Step 5)**:
+  - `OrderBuilderService.parseCandidatesFromRun` riconosce e recupera i candidati sia dalla radice `results`, sia da `steps.step_5_portfolio` (ispezionando `positions`, `top_10`, `top_candidates` sia a livello diretto che nidificati in `data`), preservando `order_type`, `trend_profile`, quote e nozionale.
+- **Tracciamento Autoritativo e Ricevute Esecutive su Firestore**:
+  - `ExecutionService.executeRunOrders` adotta di default la strategia `"adaptive"`.
+  - Ogni ordine registrato nella ricevuta esecutiva persistita su Firestore (`runs/{run_id}.execution_orders.orders`) include esplicitamente `order_type` e `trend_profile`, consentendo al Break-Even Guardian e all'Alpha Harvest Agent di conoscere all'istante il profilo di rischio della posizione.
 - **Pre-Flight Safety Check**: Verifica saldo live da eToro sull'account Demo (`33932108`), nozionale totale richiesto, rilevamento del regime di mercato con raccomandazione strategica e prevenzione ordini duplicati già pendenti.
 - **Opening Shield (15:10 - 16:00 IT / 09:10 - 10:00 NY)**: Protezione automatica anti stop-hunting dell'apertura di Wall Street azionata da Kubernetes CronJob interno:
   - Ore **15:10 (09:10 NY)**: Allargamento Stop Loss a 1.5× la distanza originale su tutte le posizioni aperte e contestuale persistenza dello Stop Loss quantitativo originale su Firestore (`positions_shield/{pos_id}`) con 20 minuti di anticipo per garantire la registrazione anticipata sui libri ordini del broker.
@@ -353,11 +372,11 @@ antigravity-challenge-lab/
 | **Health Check Diagnostico** | `cd financial-mcp-server && uv run python scripts/health_check.py` | CLI / Tool MCP |
 
 ### Test Suite:
-- `financial-etoro-service`: `mvn test` (17 test JUnit 5 passati al 100%: Adaptive Strategy Risk-On/Choppy/Risk-Off, Odd-Units, Opening Shield, Break-Even Guardian per FULL e Tranche, Trade History)
-- `alpha-harvest-agent`: `TESTING=true uv run pytest alpha-harvest-agent/tests/ -v` (24 test passati al 100%: 6 pilastri, MCP bridge, guardrails, indivisibilità quote, SL non regressivo)
+- `financial-etoro-service`: `mvn test` (48 test JUnit 5 passati al 100%: Adaptive Strategy Risk-On/Choppy/Risk-Off, Hard Cap Stop Loss -8.0%, Single 100% Order FULL, Fallback gerarchico Step 5, Sanity Check MIT->MKT, Odd-Units, Opening Shield, Break-Even Guardian, Trade History, Preflight & Controller compatibility)
+- `alpha-harvest-agent`: `TESTING=true uv run pytest alpha-harvest-agent/tests/ -v` (38 test passati al 100%: 6 pilastri, Dynamic Trailing Ratchet +3%, Hard Cap -8.0%, Stagnation Defense, anti-chatter, MCP bridge, guardrails, indivisibilità quote, SL non regressivo)
 - `financial-user-web`: `pytest financial-user-web/test_user_backend.py` (14 test passati, build Vite completata in 1.59s)
 - `financial-mcp-server`: `uv run pytest financial-mcp-server/tests/` (74 test passati su 74, compresi 23 controlli health check)
-- `eodhd-agent`: `pytest eodhd-agent/tests/unit/` (17 test passati: DAG Flow, Veto Forense, Sizing Risk Parity, Backtest)
+- `eodhd-agent`: `pytest eodhd-agent/tests/unit/` (20 test passati al 100%: DAG Flow, Veto Forense, Tetto Settoriale 30%, Sizing Risk Parity con Hard Cap -8.0%, Backtest)
 - `eodhd-mini-agent`: `pytest eodhd-mini-agent/tests/unit/` (3 test passati)
 - Build Frontend Vite (`cockpit` & `user-web`): `npm run build` (0 errori, build in ~1.5s)
 
