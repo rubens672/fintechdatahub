@@ -109,7 +109,8 @@ export function AlphaHarvestLedger({ isCockpit = false }) {
     try {
       const res = await api.respondToHarvestProposal(proposalId, decision);
       if (decision === 'APPROVE') {
-        showToast(`Proposta approvata! Ordine MIT generato per ${res.recommended_symbol || 'il candidato'}.`, 'success');
+        const orderInfo = res.order_id ? ` (Ordine eToro #${res.order_id})` : '';
+        showToast(`Proposta approvata! Ordine MIT inviato per ${res.recommended_symbol || 'il candidato'}${orderInfo}.`, 'success');
       } else {
         showToast('Proposta rifiutata. Liquidità preservata per il portafoglio.', 'info');
       }

@@ -814,6 +814,29 @@ function AppContent({ isCockpit = false }) {
       const response = await pollUntilDone();
       clearInterval(stageTimer);
 
+      if (response?.status === 'FAILED') {
+        const errMsg =
+          response?.error ||
+          response?.raw_result?.error ||
+          response?.raw_result?.metadata?.error ||
+          "Guasto o timeout di un feed, l'intera operazione sarà interrotta.";
+        setStepsState({
+          0: 'error',
+          1: 'pending',
+          2: 'pending',
+          3: 'pending',
+          4: 'pending',
+          5: 'pending',
+          6: 'pending',
+        });
+        setCurrentStep(0);
+        setProgressPct(0);
+        setTopStocks([]);
+        setEtoroExecutionReceipt(null);
+        setActiveMessage(`🛑 ${errMsg}`);
+        return;
+      }
+
       setStepsState({
         0: 'completed',
         1: 'completed',

@@ -245,11 +245,18 @@ antigravity-challenge-lab/
 
 ## 5. Caratteristiche Quantitative del Workflow DAG (`eodhd-agent`)
 
-1. **Step 0 - Regime di Mercato & Macro**:
-   - Analisi incrociata VIX, Curva dei rendimenti 10Y-2Y, inflazione CPI e tassi Federal Reserve per determinare il regime: `RISK_ON`, `RISK_OFF`, `NEUTRAL_CHOPPY`.
-2. **Step 1 - Screening Multi-Fattoriale & Top Funnel Filter**:
-   - Selezione del paniere di candidati in base al regime con filtri su ROE, Debt/Equity, Free Cash Flow Yield e Momentum Z-score.
-   - **Top Funnel Filter**: Capping a un massimo di **50 candidati migliori** (15 Mega-Cap + 35 Mid/Large-Cap ad alto Z-Score e Profitability Score) da passare ai nodi successivi per garantire statisticamente la selezione di 8-10 eccellenze assolute post-veto forense/tecnico ($P(X \ge 8) = 94.9\%$). Bounding della concorrenza tramite `asyncio.Semaphore(5)`.
+1. **Step 0 - Regime di Mercato Istituzionale & Superficie VIX Stazionaria (`MarketFeedUnavailableError` Fail-Closed)**:
+   - Analisi integrata della superficie di volatilità (**`^VIX`** 70gg, **`^VIX3M`** struttura a termine, **`^VVIX`** volatilità della volatilità), `EMA10`/`EMA20` del VIX, `Z-Score 60d`, trend `SPY`/`QQQ` vs `SMA20`/`SMA50`, Market Breadth S&P 500 e materie prime (`USO`, `GLD`).
+   - **Isteresi Asimmetrica (Anti-Whipsaw)**:
+     - **`RISK_OFF`** (`0.50x`, profilo `DEFENSIVE_LOW_VOL`): scatta **immediatamente** se `VIX >= 22.0`, oppure **`VIX / VIX3M >= 1.00`** (Backwardation), oppure `SPY` e `QQQ` entrambi sotto `SMA50`, oppure `breadth_50d < 40%`.
+     - **`RISK_ON`** (`1.00x`, profilo `AGGRESSIVE_MOMENTUM_ALPHA`): richiede conferma stazionaria completa: `SPY` e `QQQ` sopra `SMA20` e `SMA50`, `VIX < 18.0` e `<= EMA20`, **`VIX / VIX3M < 0.95`** (Contango sano), **`VVIX < 105.0`**, **`vix_calm_streak >= 3` chiusure consecutive** e `breadth_50d >= 50%`.
+     - **`NEUTRAL_CHOPPY`** (`0.75x`, profilo `BALANCED_QUALITY`): tutti i casi di transizione o rimbalzi di 1 solo giorno non confermati.
+2. **Step 1 - Screening Multi-Fattoriale Regime-Adaptive & Top Funnel Filter**:
+   - **Accoppiamento Strategico al Regime (`score_candidate_for_regime`)**:
+     - In `RISK_OFF` (`DEFENSIVE_LOW_VOL`): esclude titoli iper-volatili (`ATR% > 5.5%`), penalizza `ATR% > 3.5%`, premia settori difensivi (`Healthcare`, `Consumer Staples`, `Utilities`, `Financials`) e porta la quota di **Mega-Cap al 50%**.
+     - In `NEUTRAL_CHOPPY` (`BALANCED_QUALITY`): 35% Mega-Cap / 65% Mid-Large Cap con leggero boost sui settori leader.
+     - In `RISK_ON` (`AGGRESSIVE_MOMENTUM_ALPHA`): privilegia puro Alpha, Z-score di momentum e settori guida (30% Mega-Cap / 70% Mid-Large Cap).
+   - **Top Funnel Filter**: Capping a un massimo di **50 candidati migliori** da passare ai nodi successivi per garantire statisticamente la selezione di 8-10 eccellenze assolute post-veto forense/tecnico ($P(X \ge 8) = 94.9\%$). Bounding della concorrenza tramite `asyncio.Semaphore(5)`.
 3. **Steps 2, 3, 4 - Fan-Out Parallelo a Concorrenza Delimitata (Semaphore 5)**:
    - Elaborazione simultanea con semaforo di concorrenza limitato a 5 worker asincroni per prevenire saturazione di CPU, burst di rate limit API e OOM sui pod GKE.
    - **Step 2 (Catalizzatori & Fondamentali)**: Valutazione sorprese utili, accordi commerciali, scambi insider SEC Form 4, Congresso e Hard Veto forense SEC EDGAR.
@@ -614,3 +621,21 @@ flowchart TD
 1. **Monetizzazione Chirurgica dei Bear Market Rallies**: I rimbalzi nei mercati orsi sono i più violenti ed esplosivi della storia (+15% ÷ +35%). Entrando sui supporti confermati $S_1$ con $R:R \ge 1:2.5$ e monetizzando su Target 1 (1.5R) e Target 2 (3.0R) con il Break-Even Guardian attivo (+0.1% netto), si cattura l'utile prima che ricominci la discesa.
 2. **Titoli Anticiclici & Disconnessi**: Lo Step 1 e Step 2 non investono sull'indice generale; isolano anomalie statistiche di momentum ($Z_{5d} \ge 1.5$) con debito netto/EBITDA $\le 1.5$ e flussi di cassa solidi. Settori difensivi (consumi di base, oro/materie prime strategiche, utility essenziali) spesso salgono o sovraperformano violentemente durante i crash.
 3. **Cash as a Position & Strumenti Inversi**: In finanza quantitativa, **la liquidità è una posizione strategica a volatilità zero con rendimento reale positivo** durante le fasi deflazionistiche di mercato. Su piattaforme moderne (eToro), durante il `RISK_OFF` prolungato è possibile attivare strumenti inversi (ETF Short) per estrarre profitto direzionale diretto dal trend discendente.
+
+---
+
+## 12. Regola Inviolabile: Zero Dati Sintetici & Circuit Breaker Fail-Closed
+
+> [!CAUTION]
+> **REGOLA MANDATORIA DI PRODUZIONE (ZERO DATI SINTETICI):**
+> In caso di malfunzionamento, guasto o timeout di qualsiasi feed o servizio di mercato, **il sistema NON deve mai generare né utilizzare dati sintetici, valori di ripiego statici o serie simulate**.
+
+1. **Interruzione Immediata & Rollback (*Fail-Closed*)**:
+   - Se un feed critico in Step 0 (`^VIX`, `^VIX3M`, `^VVIX`, `SPY`, `QQQ`, Market Breadth, `USO`, `GLD`) o in `alpha-harvest-agent` (`VIX`) fallisce o non restituisce dati reali, l'operazione **deve essere interrotta immediatamente** (`MarketFeedUnavailableError` / `RuntimeError`).
+   - Nessuna operazione di screening, sintesi di portafoglio o invio ordini può proseguire dopo un errore di feed.
+   - Lo stato della run deve essere marcato **`FAILED`** (rollback completo: nessuna persistenza di risultati parziali o `COMPLETED` fittizi, nessun ordine inviato).
+2. **Segnalazione Esplicita all'Utente a Video**:
+   - L'errore deve propagarsi fino al frontend (`Financial Cockpit Web` / `Financial User Web`), azzerare eventuali tabelle di output della run corrente e mostrare esplicitamente a video il messaggio di blocco:
+     `🛑 Guasto o timeout di un feed (...), l'intera operazione sarà interrotta.`
+3. **Gestione Errori per Singolo Titolo (Steps 2, 3, 4)**:
+   - Se l'estrazione dati (fondamentali, tecnici o valutazione relativa) fallisce per un singolo titolo candidato, il titolo **deve essere scartato (`return None`)** e loggato — mai promosso con punteggi o multipli sintetici.
