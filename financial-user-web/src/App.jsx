@@ -78,9 +78,27 @@ function AppContent({ isCockpit = false }) {
   // Market regime & Health diagnostics state
   const [health, setHealth] = useState(null);
   const [marketRegime, setMarketRegime] = useState(null);
+  const [marketRegimeLoading, setMarketRegimeLoading] = useState(true);
+  const [marketRegimeError, setMarketRegimeError] = useState(null);
   const [isHealthModalOpen, setIsHealthModalOpen] = useState(false);
   const [isRegimeModalOpen, setIsRegimeModalOpen] = useState(false);
   const [isRefreshingHealth, setIsRefreshingHealth] = useState(false);
+
+  const fetchMarketRegime = useCallback(async (forceRefresh = false) => {
+    setMarketRegimeLoading(true);
+    setMarketRegimeError(null);
+    try {
+      const m = await api.getMarketRegime(forceRefresh);
+      setMarketRegime(m);
+    } catch (err) {
+      setMarketRegimeError(err?.message || 'Guasto o timeout del feed di regime di mercato');
+      if (!forceRefresh) {
+        setMarketRegime(null);
+      }
+    } finally {
+      setMarketRegimeLoading(false);
+    }
+  }, []);
 
   // Quant Audit State
   const [auditRegime, setAuditRegime] = useState('ALL');
@@ -512,9 +530,10 @@ function AppContent({ isCockpit = false }) {
   }, [activeTab]);
 
   const loadInitialData = async () => {
+    // Trigger full Step 0 live calculation asynchronously so the app renders immediately while the badge spinner runs
+    fetchMarketRegime(false);
     try {
       const promises = [
-        api.getMarketRegime().catch(() => null),
         api.getLatestRun().catch(() => null),
         api.getWorkflowRuns(20).catch(() => ({ runs: [] })),
         api.getEToroPositions().catch(() => null),
@@ -527,14 +546,12 @@ function AppContent({ isCockpit = false }) {
       }
 
       const results = await Promise.all(promises);
-      const m = results[0];
-      const latestRun = results[1];
-      const runsRes = results[2];
-      const etoroData = results[3];
-      const executedData = results[4];
-      const h = isCockpit ? results[5] : null;
+      const latestRun = results[0];
+      const runsRes = results[1];
+      const etoroData = results[2];
+      const executedData = results[3];
+      const h = isCockpit ? results[4] : null;
 
-      if (m) setMarketRegime(m);
       if (h) setHealth(h);
 
       if (etoroData) {
@@ -955,7 +972,7 @@ function AppContent({ isCockpit = false }) {
     }
   };
 
-  const isRiskOff = marketRegime?.vix > 20 || marketRegime?.is_risk_off;
+  const isRiskOff = marketRegime?.regime === 'RISK_OFF';
 
   const handleTabChange = (newTab) => {
     if (newTab === 'harvest' && !isCockpit) {
@@ -974,6 +991,8 @@ function AppContent({ isCockpit = false }) {
         activeTab={activeTab}
         onTabChange={handleTabChange}
         marketRegime={marketRegime}
+        marketRegimeLoading={marketRegimeLoading}
+        marketRegimeError={marketRegimeError}
         onOpenMarketRegimeModal={() => setIsRegimeModalOpen(true)}
         isCockpit={isCockpit}
         health={health}
@@ -985,9 +1004,10 @@ function AppContent({ isCockpit = false }) {
       {activeTab === 'screener' && (
         <main className="main-content">
           {/* Safe-Haven Banner in RISK_OFF */}
-          {isRiskOff && (
+          {isRiskOff && marketRegime?.vix != null && (
             <SafeHavenAlert
-              vix={marketRegime?.vix || 22.4}
+              marketRegime={marketRegime}
+              vix={marketRegime.vix}
               onOpenRegimeDetail={() => setIsRegimeModalOpen(true)}
             />
           )}
@@ -1303,6 +1323,10 @@ function AppContent({ isCockpit = false }) {
         isOpen={isRegimeModalOpen}
         onClose={() => setIsRegimeModalOpen(false)}
         marketRegime={marketRegime}
+        rawResult={rawWorkflowResult}
+        isLoading={marketRegimeLoading}
+        error={marketRegimeError}
+        onRefresh={() => fetchMarketRegime(true)}
       />
 
       <StepDetailModal

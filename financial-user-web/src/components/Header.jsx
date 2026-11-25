@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { TrendingUp, AlertTriangle, Zap, BookOpen, Layers, Newspaper, Bot, ShieldCheck, Sparkles } from 'lucide-react';
+import { TrendingUp, AlertTriangle, Zap, BookOpen, Layers, Newspaper, Bot, ShieldCheck, Sparkles, RefreshCw, Activity } from 'lucide-react';
 import logoImg from '../assets/logo.jpg';
 
 export function Header({
   activeTab,
   onTabChange,
   marketRegime,
+  marketRegimeLoading = false,
+  marketRegimeError = null,
   onOpenMarketRegimeModal,
   isCockpit = false,
   health = null,
@@ -19,7 +21,36 @@ export function Header({
     return () => clearInterval(timer);
   }, []);
 
-  const isRiskOff = marketRegime?.vix > 20 || marketRegime?.is_risk_off;
+  const regime = marketRegime?.regime;
+  const vixText = marketRegime?.vix != null ? Number(marketRegime.vix).toFixed(1) : null;
+
+  let badgeClass = 'neutral-choppy';
+  let badgeLabel = 'Calcolo Step 0...';
+  let badgeIcon = <RefreshCw size={14} className="spin-icon" />;
+
+  if (marketRegimeLoading && !marketRegime) {
+    badgeClass = 'neutral-choppy';
+    badgeLabel = 'Calcolo Step 0...';
+    badgeIcon = <RefreshCw size={14} className="spin-icon" />;
+  } else if (marketRegimeError && !marketRegime) {
+    badgeClass = 'feed-error';
+    badgeLabel = '⚠️ FEED ERROR';
+    badgeIcon = <AlertTriangle size={15} />;
+  } else if (marketRegime) {
+    if (regime === 'RISK_ON') {
+      badgeClass = 'healthy';
+      badgeLabel = `🟢 RISK_ON${vixText ? ` (VIX: ${vixText})` : ''}`;
+      badgeIcon = marketRegimeLoading ? <RefreshCw size={14} className="spin-icon" /> : <TrendingUp size={15} />;
+    } else if (regime === 'RISK_OFF') {
+      badgeClass = 'risk-off';
+      badgeLabel = `🔴 RISK_OFF${vixText ? ` (VIX: ${vixText})` : ''}`;
+      badgeIcon = marketRegimeLoading ? <RefreshCw size={14} className="spin-icon" /> : <AlertTriangle size={15} />;
+    } else {
+      badgeClass = 'neutral-choppy';
+      badgeLabel = `🟡 ${regime || 'NEUTRAL_CHOPPY'}${vixText ? ` (VIX: ${vixText})` : ''}`;
+      badgeIcon = marketRegimeLoading ? <RefreshCw size={14} className="spin-icon" /> : <Activity size={15} />;
+    }
+  }
 
   return (
     <header className="app-header glass-panel">
@@ -64,17 +95,15 @@ export function Header({
             </span>
           </div>
 
-          {/* Market Regime Badge (VIX) */}
+          {/* Market Regime Badge (Step 0 Institutional VIX Surface) */}
           <div
-            className={`status-badge ${isRiskOff ? 'risk-off' : 'healthy'}`}
+            className={`status-badge ${badgeClass}`}
             onClick={onOpenMarketRegimeModal}
             style={{ cursor: 'pointer', transition: 'all 0.2s ease' }}
-            title="Clicca per visualizzare l'analisi dettagliata del Regime di Mercato e Macro Contesto"
+            title="Clicca per visualizzare il Quadro Macroeconomico & Regime di Mercato Step 0"
           >
-            {isRiskOff ? <AlertTriangle size={15} /> : <TrendingUp size={15} />}
-            <span>
-              {isRiskOff ? '⚠️ RISK_OFF' : '✓ RISK_ON'} (VIX: {marketRegime?.vix ? marketRegime.vix.toFixed(1) : '15.4'})
-            </span>
+            {badgeIcon}
+            <span>{badgeLabel}</span>
           </div>
 
           {/* Health Diagnostics Badge (Available in Cockpit mode) */}

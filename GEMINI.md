@@ -276,6 +276,30 @@ antigravity-challenge-lab/
    - Verifica su serie storiche reali a 252 barre con slippage modellato tra 5 e 15 bps per convalidare l'aspettativa matematica positiva (Win Rate e Expected Value).
    - Persistenza autoritativa su Firestore (`runs/{run_id}.results` e `summary.top_picks`) preservando fedelmente `order_type`, `trend_profile`, `super_trend_score`, `super_trend_reasons`, `target_price_2`, quote e nozionale.
 
+### 5.1 Legenda Tecnica Estesa — Campi Step 0 & Pannello "Quadro Macroeconomico & Regime di Mercato"
+
+Tutti i valori esposti dal modale live `MarketRegimeModal.jsx` (condiviso tra `financial-cockpit-web` e `financial-user-web`) e dall'endpoint `GET /api/market/regime` (cache in memoria con TTL 5 minuti, `asyncio.Lock` anti-thundering herd, parametro `?force_refresh=true`, **Fail-Closed HTTP 503** in caso di guasto feed e stato di caricamento non bloccante con spinner nel badge `Header.jsx`) corrispondono esattamente ai campi prodotti da Step 0 (`MarketRegimeState` / `data_provider.get_market_regime_data()`):
+
+| Campo Tecnico | Nome a Video | Formula / Fonte Dati | Soglie & Significato Quantitativo |
+| :--- | :--- | :--- | :--- |
+| **`regime`** | **Regime Rilevato** | `classify_institutional_regime()` (Step 0) | **`RISK_ON`** (mercato costruttivo stazionario), **`NEUTRAL_CHOPPY`** (transizione / rimbalzi non confermati), **`RISK_OFF`** (panico / downtrend / backwardation). Nel badge header: `🟢 RISK_ON`, `🟡 NEUTRAL_CHOPPY`, `🔴 RISK_OFF`, oppure `⚠️ FEED ERROR` se i feed falliscono. |
+| **`strategy_profile`** | **Profilo Strategico Step 1** | Mappato dal `regime` | `AGGRESSIVE_MOMENTUM_ALPHA` (`RISK_ON`), `BALANCED_QUALITY` (`NEUTRAL_CHOPPY`), `DEFENSIVE_LOW_VOL` (`RISK_OFF`). Guida pesi e quota Mega-Cap (30% / 35% / 50%) in `step1_factor_screening.py`. |
+| **`risk_multiplier`** | **Moltiplicatore Rischio** | `1.00` / `0.75` / `0.50` | Scala la size delle posizioni nello Step 5 Equal-Dollar Risk Parity (`N_shares = floor((Capitale × 0.01 × M_risk) / R)`). |
+| **`vix`** | **^VIX Spot** | Chiusura/ultimo prezzo `^VIX` | Volatilità implicita a 30 giorni sull'S&P 500. `< 18.0` fascia calma (`RISK_ON`), `18.0–21.9` attenzione, **`≥ 22.0` trigger immediato `RISK_OFF`**. |
+| **`vix_5d_change`** | **Delta VIX 5gg** | `VIX_oggi - VIX_5gg_fa` | Velocità di variazione settimanale della paura: rialzi bruschi segnalano shock di volatilità in atto. |
+| **`vix_ema10` / `vix_ema20`** | **VIX EMA10 / EMA20** | Medie mobili esponenziali (`alpha = 2/(N+1)`) su 70gg di `^VIX` | Misura il trend sottostante della volatilità. Per `RISK_ON` è obbligatorio **`vix <= vix_ema20`** (evita di comprare rimbalzi di 1 solo giorno mentre il VIX medio resta alto). |
+| **`vix_zscore_60d`** | **VIX Z-Score (60d)** | `(VIX - media_60d) / std_60d` | Posizione statistica del VIX rispetto agli ultimi 60 giorni di borsa. Valori `> +1.5σ` indicano spike anomali / regime di stress. |
+| **`vix_term_ratio`** | **Curva ^VIX / ^VIX3M** | `^VIX / ^VIX3M` (30gg vs 3 mesi) | **`< 0.95` = Contango sano** (condizione necessaria per `RISK_ON`); `0.95–0.99` = curva piatta (`NEUTRAL_CHOPPY`); **`≥ 1.00` = Backwardation** (assicurazioni a breve più care che a 3 mesi → **trigger immediato `RISK_OFF`**). |
+| **`vvix`** | **^VVIX (Vol della Vol)** | Indice CBOE `^VVIX` | Volatilità implicita delle opzioni sul VIX. **`< 105.0`** indica stabilità del mercato delle opzioni; `≥ 105.0` blocca il passaggio a `RISK_ON`. |
+| **`vix_calm_streak`** | **Calm Streak (Isteresi)** | Conteggio giorni consecutivi recenti con `VIX < 18.5` e `VIX <= EMA20` | Regola anti-whipsaw (*Schmitt trigger*): servono **`≥ 3` chiusure consecutive** per confermare la stazionarietà del calo prima di riaprire `RISK_ON`. |
+| **`vix_regime_stationary`** | **Stazionarietà VIX** | `VIX < 18.5 & ≤ EMA20 & VIX/VIX3M < 0.95 & VVIX < 105 & streak ≥ 3` | Conferma booleana che il regime di bassa volatilità è statisticamente consolidato. |
+| **`spy_price`, `spy_sma20`, `spy_sma50`, `spy_trend`** | **S&P 500 (SPY)** | Prezzo e medie mobili semplici 20gg/50gg di `SPY` | `BULLISH` se sopra SMA20 e SMA50; `PULLBACK` se solo sopra SMA50; `BEARISH` se sotto SMA50. |
+| **`qqq_price`, `qqq_sma20`, `qqq_sma50`, `qqq_trend`** | **Nasdaq 100 (QQQ)** | Prezzo e medie mobili semplici 20gg/50gg di `QQQ` | `BULLISH` se sopra SMA20 e SMA50; `CORRECTION` se solo sopra SMA50; `BEARISH` se sotto SMA50. Se entrambi SPY e QQQ sono sotto SMA50 → `RISK_OFF`. |
+| **`sp500_breadth_50d` / `200d`** | **Market Breadth S&P 500** | % dei primi 25 titoli leader (`TOP_US_UNIVERSE`) sopra la propria SMA50 / SMA200 | Misura la partecipazione reale del mercato: **`< 40%` (>50d) → `RISK_OFF`**; **`≥ 50%`** richiesto per `RISK_ON`. |
+| **`us_10y_yield`** | **US 10Y Treasury Yield** | `^TNX` (`yfinance`) con fallback ufficiale FRED `DGS10` | Rendimento benchmark decennale USA (mostra `N/D` se momentaneamente non disponibile, mai valori finti). |
+| **`wti_oil_price`, `gold_price`, `commodity_risk_signal`** | **Materie Prime (USO / GLD)** | Prezzi `USO` e `GLD` + variazione 5gg | Rileva `ENERGY_INFLATION_PRESSURE` (`USO +6%` in 5gg), `GEOPOLITICAL_FLIGHT_TO_SAFETY` (`GLD +3%` con `VIX > 19`), o `BALANCED`. |
+| **`leading_sectors` / `lagging_sectors`** | **Rotazione Settoriale Reale (5gg)** | Top 3 e Bottom 3 settori ordinati per rendimento medio a 5gg | Identifica in tempo reale dove ruotano i flussi istituzionali (utilizzato da Step 1 nei regimi `NEUTRAL_CHOPPY` e `RISK_ON`). |
+
 ---
 
 ## 6. Quant Audit Lab & Fusi Orari di Riferimento del Sistema

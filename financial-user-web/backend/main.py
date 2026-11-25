@@ -277,60 +277,78 @@ async def get_health_diagnostics():
         }
 
 
+_MARKET_REGIME_CACHE: Dict[str, Any] = {"data": None, "ts": 0.0}
+_MARKET_REGIME_CACHE_TTL = 300.0  # 5 minutes TTL
+_MARKET_REGIME_LOCK = asyncio.Lock()
+
+
 @app.get("/api/market/regime")
-async def get_market_regime():
-    """Retrieves live VIX and US Treasury 10Y yield without hardcoded mocks."""
-    try:
-        import yfinance as yf
-        vix_t = yf.Ticker("^VIX")
-        fi = getattr(vix_t, "fast_info", None)
-        vix_price = None
-        vix_prev = None
-        if fi and getattr(fi, "last_price", None):
-            vix_price = float(fi.last_price)
-            vix_prev = float(getattr(fi, "previous_close", vix_price) or vix_price)
+async def get_market_regime(force_refresh: bool = Query(False)):
+    """Retrieves full institutional Step 0 market regime (VIX surface, SPY/QQQ, Breadth, Commodities) with 5m caching and fail-closed error handling."""
+    now = time.time()
+    if (
+        not force_refresh
+        and _MARKET_REGIME_CACHE["data"] is not None
+        and (now - _MARKET_REGIME_CACHE["ts"]) < _MARKET_REGIME_CACHE_TTL
+    ):
+        cached_payload = dict(_MARKET_REGIME_CACHE["data"])
+        cached_payload["cached"] = True
+        return cached_payload
 
-        if vix_price is None:
-            # Fallback to FRED Federal Reserve API (real official data)
-            from financial_mcp_server.services.macro_service import macro_service
-            fred_vix = await macro_service.get_macro_indicator("VIXCLS")
-            if fred_vix and isinstance(fred_vix, dict) and fred_vix.get("latest_value"):
-                vix_price = float(fred_vix["latest_value"])
-                vix_prev = vix_price
+    async with _MARKET_REGIME_LOCK:
+        now = time.time()
+        if (
+            not force_refresh
+            and _MARKET_REGIME_CACHE["data"] is not None
+            and (now - _MARKET_REGIME_CACHE["ts"]) < _MARKET_REGIME_CACHE_TTL
+        ):
+            cached_payload = dict(_MARKET_REGIME_CACHE["data"])
+            cached_payload["cached"] = True
+            return cached_payload
 
-        if vix_price is None:
-            raise RuntimeError("VIX data currently unavailable from market feeds")
-
-        vix_change_p = round(((vix_price - vix_prev) / vix_prev) * 100, 2) if vix_prev else 0.0
-
-        # Fetch real 10-Year Treasury Yield (^TNX)
-        tnx_yield = 0.0
         try:
-            tnx_t = yf.Ticker("^TNX")
-            tnx_fi = getattr(tnx_t, "fast_info", None)
-            if tnx_fi and getattr(tnx_fi, "last_price", None):
-                tnx_yield = round(float(tnx_fi.last_price), 2)
-            else:
-                from financial_mcp_server.services.macro_service import macro_service
-                dgs10 = await macro_service.get_macro_indicator("DGS10")
-                if dgs10 and isinstance(dgs10, dict) and dgs10.get("latest_value"):
-                    tnx_yield = round(float(dgs10["latest_value"]), 2)
-        except Exception as tnx_err:
-            logger.debug("Treasury yield fetch note: %s", tnx_err)
+            from app.workflow.data_provider import data_provider
 
-        return {
-            "regime": "RISK_ON" if vix_price < 18.0 else ("RISK_OFF" if vix_price > 22.0 else "MIXED"),
-            "vix": round(vix_price, 2),
-            "vix_change_p": vix_change_p,
-            "us_10y_yield": tnx_yield,
-            "sentiment": "BULLISH" if vix_price < 18.0 else ("BEARISH" if vix_price > 22.0 else "NEUTRAL"),
-        }
-    except Exception as e:
-        logger.error("Market regime live fetch failed: %s", e)
-        raise HTTPException(
-            status_code=503,
-            detail=f"Dati di regime di mercato al momento non disponibili: {e}"
-        )
+            if force_refresh and hasattr(data_provider, "_price_cache"):
+                data_provider._price_cache.clear()
+
+            step0_data = await data_provider.get_market_regime_data()
+
+            tnx_yield: Optional[float] = None
+            try:
+                import yfinance as yf
+                tnx_t = yf.Ticker("^TNX")
+                tnx_fi = getattr(tnx_t, "fast_info", None)
+                if tnx_fi and getattr(tnx_fi, "last_price", None):
+                    tnx_yield = round(float(tnx_fi.last_price), 2)
+                else:
+                    from financial_mcp_server.services.macro_service import macro_service
+                    dgs10 = await macro_service.get_macro_indicator("DGS10")
+                    if dgs10 and isinstance(dgs10, dict) and dgs10.get("latest_value"):
+                        tnx_yield = round(float(dgs10["latest_value"]), 2)
+            except Exception as tnx_err:
+                logger.debug("Treasury yield fetch note: %s", tnx_err)
+
+            regime = step0_data["regime"]
+            sentiment = "BULLISH" if regime == "RISK_ON" else ("BEARISH" if regime == "RISK_OFF" else "NEUTRAL")
+            payload = {
+                **step0_data,
+                "is_risk_off": regime == "RISK_OFF",
+                "us_10y_yield": tnx_yield,
+                "sentiment": sentiment,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "cached": False,
+                "cache_ttl_seconds": int(_MARKET_REGIME_CACHE_TTL),
+            }
+            _MARKET_REGIME_CACHE["data"] = payload
+            _MARKET_REGIME_CACHE["ts"] = time.time()
+            return payload
+        except Exception as e:
+            logger.error("Institutional Step 0 market regime fetch failed: %s", e)
+            raise HTTPException(
+                status_code=503,
+                detail=str(e),
+            )
 
 
 # --- Workflow Runs (Read-Only) ---

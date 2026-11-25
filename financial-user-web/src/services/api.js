@@ -20,12 +20,22 @@ export const api = {
   },
 
   /**
-   * Fetch current market regime (VIX, 10Y Yield, Risk status).
+   * Fetch current institutional Step 0 market regime (VIX surface, SPY/QQQ, Breadth, 10Y Yield).
    */
-  async getMarketRegime() {
+  async getMarketRegime(forceRefresh = false) {
     try {
-      const res = await fetch(`${API_BASE}/market/regime`);
-      if (!res.ok) throw new Error('Failed to get market regime');
+      const qs = forceRefresh ? '?force_refresh=true' : '';
+      const res = await fetch(`${API_BASE}/market/regime${qs}`);
+      if (!res.ok) {
+        let errDetail = 'Guasto o timeout del feed di regime di mercato';
+        try {
+          const errJson = await res.json();
+          if (errJson?.detail) errDetail = errJson.detail;
+        } catch (_parseErr) {
+          // ignore parse error
+        }
+        throw new Error(errDetail);
+      }
       return await res.json();
     } catch (err) {
       console.error('Market regime fetch error:', err);
