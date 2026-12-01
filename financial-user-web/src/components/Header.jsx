@@ -22,7 +22,7 @@ export function Header({
   }, []);
 
   const regime = marketRegime?.regime;
-  const vixText = marketRegime?.vix != null ? Number(marketRegime.vix).toFixed(1) : null;
+  const vixText = marketRegime?.vix != null ? Number(marketRegime.vix).toFixed(2) : null;
 
   let badgeClass = 'neutral-choppy';
   let badgeLabel = 'Calcolo Step 0...';

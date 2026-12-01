@@ -2,8 +2,8 @@ import React from 'react';
 import { AlertTriangle, Shield, ArrowRight } from 'lucide-react';
 
 export function SafeHavenAlert({ marketRegime }) {
-  const vix = marketRegime?.vix || 15.4;
-  if (vix <= 20) return null;
+  if (marketRegime?.regime !== 'RISK_OFF' || marketRegime?.vix == null) return null;
+  const vix = Number(marketRegime.vix);
 
   return (
     <div style={{
@@ -29,7 +29,7 @@ export function SafeHavenAlert({ marketRegime }) {
         </div>
         <div>
           <div style={{ fontWeight: 700, color: 'var(--amber-gold)', fontSize: '15px' }}>
-            ALLERTA REGIME DI MERCATO: VIX A {vix.toFixed(1)} (MODALITÀ RISK_OFF ATTIVA)
+            ALLERTA REGIME DI MERCATO: VIX A {vix.toFixed(2)} (MODALITÀ RISK_OFF ATTIVA)
           </div>
           <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>
             Elevata volatilità sistemica. L'algoritmo attiva la protezione del capitale sui titoli ciclici e favorisce la rotazione sui <strong>Beni Rifugio Antifragili</strong>:

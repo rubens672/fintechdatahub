@@ -59,6 +59,7 @@ export function MarketRegimeModal({
   const vvixVal = data?.vvix != null ? Number(data.vvix) : null;
   const calmStreak = data?.vix_calm_streak != null ? Number(data.vix_calm_streak) : null;
   const isStationary = Boolean(data?.vix_regime_stationary);
+  const isLiveIntraday = data?.vix_price_mode === 'LIVE_INTRADAY';
 
   const spyPrice = data?.spy_price != null ? Number(data.spy_price) : null;
   const spySma20 = data?.spy_sma20 != null ? Number(data.spy_sma20) : null;
@@ -153,8 +154,24 @@ export function MarketRegimeModal({
               <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#ffffff', margin: 0 }}>
                 QUADRO MACROECONOMICO & REGIME DI MERCATO (STEP 0)
               </h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '4px', fontSize: '12px', color: 'var(--text-muted)' }}>
-                <span>Superficie VIX istituzionale, benchmark SPY/QQQ, ampiezza S&P 500 e macro live</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '4px', fontSize: '12px', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+                <span>Superficie VIX istituzionale, benchmark SPY/QQQ, ampiezza S&P 500 e macro</span>
+                {data && (
+                  <span
+                    style={{
+                      fontFamily: 'JetBrains Mono',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                      padding: '2px 7px',
+                      borderRadius: '4px',
+                      background: isLiveIntraday ? 'rgba(16, 185, 129, 0.16)' : 'rgba(148, 163, 184, 0.16)',
+                      color: isLiveIntraday ? 'var(--green-profit)' : 'var(--text-muted)',
+                      border: `1px solid ${isLiveIntraday ? 'rgba(16, 185, 129, 0.4)' : 'rgba(148, 163, 184, 0.3)'}`,
+                    }}
+                  >
+                    {isLiveIntraday ? 'LIVE INTRADAY' : 'EOD CLOSE'}
+                  </span>
+                )}
                 {updatedLabel && (
                   <span style={{ fontFamily: 'JetBrains Mono', color: 'var(--cyan-primary)' }}>
                     • Agg. {updatedLabel} ({data?.cached ? 'CACHE 5m' : 'LIVE'})
@@ -312,7 +329,22 @@ export function MarketRegimeModal({
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '20px' }}>
               <div className="glass-panel" style={{ padding: '14px' }}>
-                <div style={{ fontSize: '11px', color: 'var(--text-dim)', textTransform: 'uppercase', fontWeight: 600 }}>^VIX Spot (5d)</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--text-dim)', textTransform: 'uppercase', fontWeight: 600 }}>^VIX Spot (5d)</div>
+                  <span
+                    style={{
+                      fontFamily: 'JetBrains Mono',
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                      background: isLiveIntraday ? 'rgba(16, 185, 129, 0.16)' : 'rgba(148, 163, 184, 0.14)',
+                      color: isLiveIntraday ? 'var(--green-profit)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {isLiveIntraday ? 'LIVE' : 'EOD'}
+                  </span>
+                </div>
                 <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'JetBrains Mono', color: accentColor, marginTop: '4px' }}>
                   {fmtNum(vixVal, 2)}{' '}
                   <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
