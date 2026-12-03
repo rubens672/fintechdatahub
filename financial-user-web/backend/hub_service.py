@@ -584,30 +584,45 @@ class FintechDataHubService:
         )
         return self._last_daemon_stats
 
-    async def start_background_news_daemon(self, interval_seconds: int = 600):
+    @staticmethod
+    def _is_us_extended_market_hours() -> bool:
+        """Returns True during US extended trading hours (Mon-Fri 08:00-18:00 America/New_York)."""
+        try:
+            from zoneinfo import ZoneInfo
+            ny_dt = datetime.now(ZoneInfo("America/New_York"))
+            if ny_dt.weekday() > 4:
+                return False
+            mins = ny_dt.hour * 60 + ny_dt.minute
+            return (8 * 60) <= mins <= (18 * 60)
+        except Exception:
+            return True
+
+    async def start_background_news_daemon(self, interval_seconds: int = 900):
         """
         Starts the continuous background news watcher task.
-        Executes immediate warmup, then repeats every interval_seconds.
+        Runs every 15m during US extended market hours and every 60m on nights/weekends,
+        respecting L1 memory cache (force_refresh=False) to stay within Firestore Free Tier.
         """
         if self._is_daemon_running:
             logger.info("ContinuousNewsWatcher is already running.")
             return
 
         self._is_daemon_running = True
-        logger.info("Starting ContinuousNewsWatcher Daemon (interval=%ds)...", interval_seconds)
+        logger.info("Starting ContinuousNewsWatcher Daemon (market_interval=%ds, offhours=3600s)...", interval_seconds)
 
-        # Initial Warmup immediately
+        # Initial Warmup using cache-friendly mode (avoids redundant Firestore LOOKUP storms)
         try:
-            await self.ingest_live_market_news(force_refresh=True)
+            await self.ingest_live_market_news(force_refresh=False)
         except Exception as e:
             logger.warning("Startup initial news warmup warning: %s", e)
 
         while self._is_daemon_running:
             try:
-                await asyncio.sleep(interval_seconds)
+                sleep_secs = interval_seconds if self._is_us_extended_market_hours() else 3600
+                await asyncio.sleep(sleep_secs)
                 if not self._is_daemon_running:
                     break
-                await self.ingest_live_market_news(force_refresh=True)
+                await self.ingest_live_market_news(force_refresh=False)
             except asyncio.CancelledError:
                 logger.info("ContinuousNewsWatcher cancelled.")
                 break
@@ -893,7 +908,8 @@ class FintechDataHubService:
         4. Reference benchmark prices as ultimate safe floor (never 0.00)
         """
         now = time.time()
-        ttl = 300.0
+        is_market_hours = self._is_us_extended_market_hours()
+        ttl = 300.0 if is_market_hours else 1800.0
         results: Dict[str, Dict[str, Any]] = {}
         missing = set()
 
@@ -906,8 +922,8 @@ class FintechDataHubService:
             else:
                 missing.add(clean)
 
-        # 1. Try LivePriceService
-        if missing:
+        # 1. Try LivePriceService (only during US extended market hours to avoid off-hours Firestore LOOKUPs)
+        if missing and is_market_hours:
             try:
                 from financial_mcp_server.services.live_price_service import live_price_service
                 quotes = await live_price_service.get_live_price_data(",".join(list(missing)[:25]))

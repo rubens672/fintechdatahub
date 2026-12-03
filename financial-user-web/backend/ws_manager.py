@@ -150,6 +150,8 @@ class MarketWebSocketManager:
         self._market_quotes: Dict[str, Dict[str, Any]] = {}
         self._last_etoro_poll: float = 0.0
         self._last_market_poll: float = 0.0
+        self._last_firestore_etoro_poll: float = 0.0
+        self._firestore_etoro_ttl: float = 120.0  # Max 1 Firestore fallback read every 2 minutes
         self._cached_positions: List[Dict[str, Any]] = []
         self._db: Any = None
         self._init_firestore()
@@ -475,8 +477,12 @@ class MarketWebSocketManager:
             except Exception:
                 continue
 
-        # Tier 3: Firestore Persistent Resilience Fallback
+        # Tier 3: Firestore Persistent Resilience Fallback (throttled to 120s TTL to stay in Free Tier)
         if self._db is not None:
+            now_fs = time.time()
+            if (now_fs - self._last_firestore_etoro_poll) < self._firestore_etoro_ttl and self._cached_positions is not None:
+                return self._cached_positions
+            self._last_firestore_etoro_poll = now_fs
             try:
                 doc = await asyncio.to_thread(
                     lambda: self._db.collection("etoro_state").document("live_positions").get(timeout=2.0)
@@ -537,6 +543,11 @@ class MarketWebSocketManager:
                 market_status = session_info.get("session", "CLOSED")
 
                 has_clients = len(self.active_connections) > 0
+
+                # Zero idle polling when no browser clients are connected (saves Firestore LOOKUP quota & CPU)
+                if not has_clients:
+                    await asyncio.sleep(10.0)
+                    continue
 
                 # 1. Fetch eToro positions
                 poll_interval = 4.0 if is_active else 12.0
